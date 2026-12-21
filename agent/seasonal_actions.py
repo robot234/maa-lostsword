@@ -623,10 +623,16 @@ class DailyFreeSummon(SeasonalScreen):
         if not ready():
             raise RuntimeError("未确认大厅菜单，无法核对召唤前后钻石")
         value = self.number((850, 655, 105, 42))
-        for _ in range(2):
+        for _ in range(3):
             if not ready() and self.node("HomeFlagCloseReturnMain"):
                 return value
-            self.click(1236, 36, .8)
+            close_btn = self.node("全局-关闭菜单")
+            if close_btn and hasattr(close_btn, "best_result") and getattr(close_btn.best_result, "box", None):
+                self.click_row(close_btn.best_result, .8)
+            else:
+                # The expanded menu's X button centers around (1234, 47);
+                # (1236, 36) sits near its top edge and can be ignored.
+                self.click(1234, 47, .8)
             if self.wait_for(lambda: not ready() and self.node("HomeFlagCloseReturnMain")):
                 return value
         raise RuntimeError("核对钻石后菜单尚未关闭")

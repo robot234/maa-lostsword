@@ -494,6 +494,76 @@ class NewDailyTests(unittest.TestCase):
                 model.execute()
         self.assertEqual(model.events, ['match', '确认'])
 
+    def test_squad_lobby_bounce_reopens_and_retries_once_when_free_unchanged(self):
+        model = SquadModel()
+        normal_find = model.find
+        bounced = [False]
+        reopened = [0]
+        def find(pattern, roi=None):
+            if model.state == 'lobby':
+                return None
+            return normal_find(pattern, roi)
+        def click_row(item, delay=.5):
+            model.events.append(item.tag)
+            if item.tag == '确认' and not bounced[0]:
+                bounced[0] = True
+                model.state = 'lobby'
+            elif item.tag == '返回':
+                model.state = 'returned'
+                model.free = False
+            else:
+                model.state = 'result'
+        def reopen():
+            reopened[0] += 1
+            model.state = 'start'
+            return True
+        model.find = find
+        model.click_row = click_row
+        model.reopen_match_page = reopen
+        model.node = lambda name: model.state == 'lobby' and name == 'HomeFlagCloseReturnMain'
+        self.assertTrue(model.execute())
+        self.assertEqual(reopened[0], 1)
+        self.assertEqual(model.events, ['match', '确认', 'match', '确认', '返回'])
+
+    def test_squad_lobby_bounce_does_not_retry_when_free_already_used(self):
+        model = SquadModel()
+        normal_find = model.find
+        def find(pattern, roi=None):
+            return None if model.state == 'lobby' else normal_find(pattern, roi)
+        def click_row(item, delay=.5):
+            model.events.append(item.tag)
+            model.state = 'lobby'
+        def reopen():
+            model.state = 'start'
+            model.free = False
+            return True
+        model.find = find
+        model.click_row = click_row
+        model.reopen_match_page = reopen
+        model.node = lambda name: model.state == 'lobby' and name == 'HomeFlagCloseReturnMain'
+        self.assertTrue(model.execute())
+        self.assertEqual(model.events, ['match', '确认'])
+
+    def test_squad_lobby_bounce_stops_when_tickets_decreased(self):
+        model = SquadModel()
+        normal_find = model.find
+        def find(pattern, roi=None):
+            return None if model.state == 'lobby' else normal_find(pattern, roi)
+        def click_row(item, delay=.5):
+            model.events.append(item.tag)
+            model.state = 'lobby'
+        def reopen():
+            model.state = 'start'
+            model.tickets = 3
+            return True
+        model.find = find
+        model.click_row = click_row
+        model.reopen_match_page = reopen
+        model.node = lambda name: model.state == 'lobby' and name == 'HomeFlagCloseReturnMain'
+        with self.assertRaisesRegex(RuntimeError, '门票发生消耗'):
+            model.execute()
+        self.assertEqual(model.events, ['match', '确认'])
+
     def test_guild_reward_returns_to_parent_after_popup(self):
         action = GuildClaimReward()
         action.argv = row('领取奖励')

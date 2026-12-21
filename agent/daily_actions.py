@@ -1091,93 +1091,146 @@ class SquadDaily(ScreenAction):
             self.pause(.4)
         raise RuntimeError(f"小队已退出，但免费次数或门票未确认：{before}->{after}，不重复匹配")
 
+    def reopen_match_page(self):
+        ctx = self.context.clone() if hasattr(self.context, "clone") else self.context
+        result = ctx.run_task("LocalSquad_Entry", {
+            "LocalSquad_Ready": {"next": []},
+            "LocalCrashRecovery": {"enabled": False},
+        })
+        if not result or not result.status.succeeded:
+            return False
+        self.pause(.6)
+        self.capture()
+        return bool(self.find(r"开始匹配", (940, 638, 270, 58)))
+
     def execute(self):
         if int(self.param.get("limit", 1)) <= 0:
             self.log("本轮上限为0，跳过")
             return True
-        # A free entry has an explicit 1/1 suffix. After it is used, this
-        # becomes a ticket icon and amount; do not treat that as another free run.
-        button = self.find(r"开始匹配", (940, 638, 270, 58))
-        if not button:
-            # A previous run may have stopped on CLEAR. Finish that result
-            # before considering any new free match.
-            for _ in range(12):
-                result = self.result()
-                if not result:
-                    break
-                if self.leave_result(result):
-                    return True
-                self.pause(.5)
-                self.capture()
-            raise RuntimeError("未确认小队副本匹配页面")
-        status = self.free_status()
-        if status is False:
-            self.log("每日免费匹配已用完；不消耗额外小队门票，正常结束")
-            return True
-        if status is None:
-            raise RuntimeError("无法确认小队副本的免费次数，不开始匹配")
-        stable, before = 0, None
-        for _ in range(8):
-            self.capture()
+        for attempt in range(2):
+            # A free entry has an explicit 1/1 suffix. After it is used, this
+            # becomes a ticket icon and amount; do not treat that as another free run.
             button = self.find(r"开始匹配", (940, 638, 270, 58))
-            current = self.free_status() if button else None
-            if current is False:
-                raise RuntimeError("匹配前免费次数已变化，本次未点击匹配")
-            tickets = self.ticket_balance() if button and current is True else None
-            if tickets is not None and current is True:
-                stable = stable + 1 if tickets == before else 1
-                before = tickets
-            else:
-                stable, before = 0, None
-            if stable >= 3:
-                break
-            self.pause(.5)
-        else:
-            raise RuntimeError("匹配页面、免费1/1及门票数量尚未稳定，本次未点击匹配")
-        self.log(f"确认每日免费1/1，当前小队门票{before}；仅提交一次匹配")
-        self.click(button.box.x + button.box.w // 2,
-                   button.box.y + button.box.h // 2, 1)
-        for _ in range(24):
-            if self.find(r"是否(?:前往|进入).*小队(?:副本|突袭).*房间", (420, 285, 460, 150)):
-                confirm = self.find(r"确认", (500, 445, 280, 55))
-                if not confirm:
-                    raise RuntimeError("未找到进入小队房间的确认按钮")
-                self.click_row(confirm)
-                break
-            # Some matching responses enter the room directly. Do not wait
-            # for a dialog that has already disappeared or resend the match.
-            if (not self.find(r"开始匹配", (940, 638, 270, 58))
-                    and (self.node("LocalSquad_RoomExit") or self.result())):
-                break
-            self.pause(.4)
-            self.capture()
-        else:
-            raise RuntimeError("未确认免费匹配结果，不重复开始匹配")
-        battle_until = time.monotonic() + 160
-        while time.monotonic() < battle_until:
-            self.capture()
-            result = self.result()
-            if result and self.leave_result(result):
-                return self.confirm_free_result(before)
-            if self.find(r"门票不足|次数不足|今日.*已用完", (350, 250, 600, 200)):
-                self.log("当前没有可用的免费次数，正常结束")
+            if not button:
+                # A previous run may have stopped on CLEAR. Finish that result
+                # before considering any new free match.
+                for _ in range(12):
+                    result = self.result()
+                    if not result:
+                        break
+                    if self.leave_result(result):
+                        return True
+                    self.pause(.5)
+                    self.capture()
+                raise RuntimeError("未确认小队副本匹配页面")
+            status = self.free_status()
+            if status is False:
+                self.log("每日免费匹配已用完；不消耗额外小队门票，正常结束")
                 return True
-            self.pause(.6)
-        if self.node("LocalSquad_RoomExit"):
-            self.click(1235, 35)
+            if status is None:
+                raise RuntimeError("无法确认小队副本的免费次数，不开始匹配")
+            stable, before = 0, None
             for _ in range(8):
-                if self.find(r"(?:退出|离开|放弃).*(?:房间|小队|副本|突袭)|是否.*(?:退出|离开)",
-                             (350, 275, 600, 150)):
-                    confirm = self.find(r"^(?:确认|确定|退出)$", (380, 430, 550, 100))
-                    if confirm:
-                        self.click_row(confirm)
-                        self.log("等待过久，已点击退出当前小队房间")
+                self.capture()
+                button = self.find(r"开始匹配", (940, 638, 270, 58))
+                current = self.free_status() if button else None
+                if current is False:
+                    raise RuntimeError("匹配前免费次数已变化，本次未点击匹配")
+                tickets = self.ticket_balance() if button and current is True else None
+                if tickets is not None and current is True:
+                    stable = stable + 1 if tickets == before else 1
+                    before = tickets
+                else:
+                    stable, before = 0, None
+                if stable >= 3:
                     break
-                if self.find(r"开始匹配", (940, 638, 270, 58)):
+                self.pause(.5)
+            else:
+                raise RuntimeError("匹配页面、免费1/1及门票数量尚未稳定，本次未点击匹配")
+            self.log(f"确认每日免费1/1，当前小队门票{before}；仅提交一次匹配")
+            self.click(button.box.x + button.box.w // 2,
+                       button.box.y + button.box.h // 2, 1)
+            for _ in range(24):
+                if self.find(r"是否(?:前往|进入).*小队(?:副本|突袭).*房间", (420, 285, 460, 150)):
+                    confirm = self.find(r"确认", (500, 445, 280, 55))
+                    if not confirm:
+                        raise RuntimeError("未找到进入小队房间的确认按钮")
+                    self.click_row(confirm)
+                    break
+                # Some matching responses enter the room directly. Do not wait
+                # for a dialog that has already disappeared or resend the match.
+                if (not self.find(r"开始匹配", (940, 638, 270, 58))
+                        and (self.node("LocalSquad_RoomExit") or self.result())):
                     break
                 self.pause(.4)
                 self.capture()
-        raise RuntimeError("等待小队匹配或战斗结算超时；不会重复匹配或购买门票")
+            else:
+                raise RuntimeError("未确认免费匹配结果，不重复开始匹配")
+            battle_until = time.monotonic() + 160
+            lobby_hits = 0
+            returned_lobby = False
+            while time.monotonic() < battle_until:
+                self.capture()
+                result = self.result()
+                if result and self.leave_result(result):
+                    return self.confirm_free_result(before)
+                if self.find(r"门票不足|次数不足|今日.*已用完", (350, 250, 600, 200)):
+                    self.log("当前没有可用的免费次数，正常结束")
+                    return True
+                if not result and self.node("HomeFlagCloseReturnMain"):
+                    lobby_hits += 1
+                    if lobby_hits >= 3:
+                        returned_lobby = True
+                        break
+                else:
+                    lobby_hits = 0
+                self.pause(.6)
+            if returned_lobby:
+                self.log("小队匹配或战斗中途被退回大厅，重新进入小队页面核对免费次数和门票")
+                if not self.reopen_match_page():
+                    raise RuntimeError("小队匹配中被退回大厅，未能重新打开小队页面核对结果；不会重复匹配")
+                free_stable, used_stable = 0, 0
+                for _ in range(8):
+                    self.capture()
+                    after_tickets = self.ticket_balance()
+                    if after_tickets is not None and after_tickets < before:
+                        raise RuntimeError(f"小队被退回大厅后门票发生消耗：{before}->{after_tickets}，停止后续匹配")
+                    after_free = self.free_status()
+                    if after_tickets == before and after_free is False:
+                        used_stable += 1
+                        free_stable = 0
+                        if used_stable >= 2:
+                            self.log(f"小队退回大厅后已确认免费次数用完且门票保持{after_tickets}，正常结束")
+                            return True
+                    elif after_tickets == before and after_free is True:
+                        free_stable += 1
+                        used_stable = 0
+                        if free_stable >= 2:
+                            if attempt == 0:
+                                self.log(f"小队房间解散退回大厅，确认免费1/1仍在且门票保持{after_tickets}，补匹配一次")
+                                break
+                            raise RuntimeError("连续两次小队匹配均被退回大厅，停止继续匹配")
+                    else:
+                        free_stable = used_stable = 0
+                    self.pause(.4)
+                else:
+                    raise RuntimeError(f"小队退回大厅后无法确认免费次数和门票状态（原门票{before}），不重复匹配")
+                continue
+            if self.node("LocalSquad_RoomExit"):
+                self.click(1235, 35)
+                for _ in range(8):
+                    if self.find(r"(?:退出|离开|放弃).*(?:房间|小队|副本|突袭)|是否.*(?:退出|离开)",
+                                 (350, 275, 600, 150)):
+                        confirm = self.find(r"^(?:确认|确定|退出)$", (380, 430, 550, 100))
+                        if confirm:
+                            self.click_row(confirm)
+                            self.log("等待过久，已点击退出当前小队房间")
+                        break
+                    if self.find(r"开始匹配", (940, 638, 270, 58)):
+                        break
+                    self.pause(.4)
+                    self.capture()
+            raise RuntimeError("等待小队匹配或战斗结算超时；不会重复匹配或购买门票")
 
 
 SHOP_EXCHANGE_CATEGORIES = (
