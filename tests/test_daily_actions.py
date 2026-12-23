@@ -176,6 +176,88 @@ class DailyTests(unittest.TestCase):
         self.assertEqual(model.events.count('confirm'), 3)
         self.assertEqual(model.events[-1], 'cancel')
 
+    def test_arena_quick_battle_resolves_tickets_and_free_without_entering_ready(self):
+        import re
+        model = ArenaModel(limit=15, tickets=2, free=3)
+        model.score = 111000
+        model.policy = lambda name: {'quick_battle': True} if name == 'Local_ArenaQuickPolicy' else {'attempts': model.limit}
+        normal_ocr = model.ocr
+        def ocr(pattern, roi=(0, 0, 1280, 720), **kwargs):
+            if roi == (980, 12, 70, 26):
+                return [row(str(model.tickets))]
+            if roi == (180, 420, 120, 35):
+                return [row(str(model.score))]
+            return normal_ocr(pattern, roi, **kwargs)
+        def find(pattern, roi=None):
+            visible = {
+                'opponents': [('对战对手', 'label'), ('快速战斗', 'quick'), ('挑战', 'challenge')],
+                'quote': [('取消', 'cancel'), ('确认', 'confirm')],
+            }[model.state]
+            return next((row(text, tag=tag) for text, tag in visible if re.search(pattern, text)), None)
+        def click_row(item, delay=.5):
+            model.events.append(item.tag)
+            if item.tag == 'quick':
+                if model.tickets:
+                    model.tickets -= 1
+                    model.score += 10
+                    model.state = 'opponents'
+                else:
+                    model.state = 'quote'
+            elif item.tag == 'confirm':
+                if not model.free:
+                    raise AssertionError('paid quick battle was confirmed')
+                model.free -= 1
+                model.state = 'opponents'
+            elif item.tag == 'cancel':
+                model.state = 'opponents'
+        model.ocr, model.find, model.click_row = ocr, find, click_row
+        self.assertTrue(model.execute())
+        self.assertEqual(model.events.count('quick'), 6)
+        self.assertEqual(model.events.count('confirm'), 3)
+        self.assertEqual(model.events[-1], 'cancel')
+        self.assertNotIn('challenge', model.events)
+        self.assertNotIn('enter', model.events)
+
+    def test_arena_quick_battle_falls_back_to_challenge_when_quick_button_missing(self):
+        model = ArenaModel(limit=1, tickets=1, free=0)
+        model.policy = lambda name: {'quick_battle': True} if name == 'Local_ArenaQuickPolicy' else {'attempts': model.limit}
+        self.assertTrue(model.execute())
+        self.assertEqual(model.results, 1)
+        self.assertIn('challenge', model.events)
+
+    def test_arena_zero_diamond_dialog_retries_once_if_confirm_tap_swallowed(self):
+        model = ArenaModel(limit=1, tickets=0, free=1)
+        clock = [0.0]
+        confirm_clicks = [0]
+        normal_click = model.click_row
+        def pause(seconds=.4):
+            clock[0] += seconds
+        def click_row(item, delay=.5):
+            if item.tag == 'confirm':
+                confirm_clicks[0] += 1
+                if confirm_clicks[0] == 1:
+                    model.events.append('confirm')
+                    return  # Simulate swallowed confirm tap during dialog fade-in
+            normal_click(item, delay)
+        model.pause = pause
+        model.click_row = click_row
+        with patch('agent.daily_actions.time.monotonic', lambda: clock[0]):
+            self.assertTrue(model.execute())
+        self.assertEqual(confirm_clicks[0], 2)
+        self.assertEqual(model.results, 1)
+
+    def test_arena_quick_battle_task_option_overrides_separate_policy_node(self):
+        import json
+        task_data = json.loads((ROOT / "assets/resource/tasks/daily/arena_task.json").read_text("utf-8"))
+        pipeline = json.loads((ROOT / "assets/resource/pipeline/arena.json").read_text("utf-8"))
+        self.assertIn("Local_ArenaQuickBattle", task_data["task"][0]["option"])
+        self.assertIn("Local_ArenaQuickPolicy", pipeline)
+        opt = task_data["option"]["Local_ArenaQuickBattle"]
+        self.assertEqual(opt["default_case"], "普通挑战")
+        cases = {c["name"]: c["pipeline_override"] for c in opt["cases"]}
+        self.assertFalse(cases["普通挑战"]["Local_ArenaQuickPolicy"]["action"]["param"]["custom_action_param"]["quick_battle"])
+        self.assertTrue(cases["快速战斗"]["Local_ArenaQuickPolicy"]["action"]["param"]["custom_action_param"]["quick_battle"])
+
     def test_actual_ocr_counter_variants(self):
         for text, expected in [('7./7', 7), ('2./7', 2), ('1/7', 1), ('0 / 7', 0)]:
             self.assertEqual(daily_talk_count(text), expected)
