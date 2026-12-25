@@ -58,6 +58,16 @@ class StartupRouteTests(unittest.TestCase):
         self.assertEqual(dismiss["recognition"]["type"], "OCR")
         self.assertEqual(dismiss["recognition"]["param"]["expected"], ["请点击屏幕"])
 
+    def test_return_main_can_exit_stonehenge_and_click_menu_check_retries(self):
+        nodes = COMMON["ReturnMain"]["next"]
+        self.assertIn("[JumpBack]LocalStonehenge_Exit", nodes)
+        self.assertIn("[JumpBack]LocalStonehenge_OpenMenu", nodes)
+        self.assertLess(nodes.index("[JumpBack]LocalStonehenge_Exit"), nodes.index("[JumpBack]LocalStonehenge_OpenMenu"))
+        dungeon = json.loads((ROOT / "assets/resource/pipeline/副本.json").read_text("utf-8"))
+        check = dungeon["副本_巨石阵_点击主菜单_Check"]
+        self.assertIn("巨石阵", check["recognition"]["param"]["expected"][0])
+        self.assertGreaterEqual(check.get("max_hit", 0), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

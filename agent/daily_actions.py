@@ -299,7 +299,8 @@ class GuildInvest(ScreenAction):
     timeout = 90
 
     def state(self, scope):
-        if not self.find(r"^公会$", (60, 8, 110, 55)):
+        # Left guild emblem edge can be glued to the title as "J公会".
+        if not self.find(r"^.{0,1}公会$", (60, 8, 110, 55)):
             return None
         y = 472 if scope == "coin" else 566
         rows = self.ocr(r"^[01]\s*[/／]\s*1$", (1195, y, 57, 42))
@@ -780,6 +781,7 @@ class ArenaDaily(ScreenAction):
         free_submitted_at = None
         free_confirm_retries = 0
         quick_active = False
+        quick_clicked_at = None
         quick_before = None
         quick_no_effect = 0
         refresh_at = None
@@ -820,6 +822,8 @@ class ArenaDaily(ScreenAction):
                     self.click_row(confirm, .8)
                     free_submitted = True
                     free_submitted_at = time.monotonic()
+                    if quick_active:
+                        quick_clicked_at = free_submitted_at
                     free_confirm_retries = 0
                     free_used += 1
                     self.log(f"确认0钻石免费机会（本轮第{free_used}次）")
@@ -831,6 +835,8 @@ class ArenaDaily(ScreenAction):
                         self.log("0钻石确认框仍未关闭，补点一次确认")
                         self.click_row(confirm, .8)
                         free_submitted_at = time.monotonic()
+                        if quick_active:
+                            quick_clicked_at = free_submitted_at
                         free_confirm_retries += 1
                 else:
                     self.pause(.4)
@@ -856,6 +862,7 @@ class ArenaDaily(ScreenAction):
                 free_submitted_at = None
                 free_confirm_retries = 0
                 quick_active = False
+                quick_clicked_at = None
                 quick_before = None
                 quick_no_effect = 0
                 if last_state != "result":
@@ -871,42 +878,27 @@ class ArenaDaily(ScreenAction):
             elif self.find(r"对战对手", (310, 70, 200, 65)):
                 state = "opponents"
                 if quick_active and not pending_battle:
-                    # Quick battle can resolve directly back to the opponent list
-                    # without a battle/result screen.
-                    if free_submitted:
+                    # Quick battle normally reveals the 胜利/失败.请点击屏幕 result
+                    # screen ~1.5-3s after clicking; wait up to 6s so we never
+                    # double-count or overlap a second tap before the modal opens.
+                    if quick_clicked_at is not None and time.monotonic() - quick_clicked_at < 6.0:
+                        self.pause(.3)
+                        continue
+                    b_wins, b_tickets, b_score = quick_before or (0, None, None)
+                    a_wins, a_tickets, a_score = self._opponent_snapshot()
+                    changed = (free_submitted
+                               or a_wins > b_wins
+                               or (b_tickets is not None and a_tickets is not None and a_tickets < b_tickets)
+                               or (b_score is not None and a_score is not None and a_score != b_score))
+                    if changed:
                         started += 1
                         quick_no_effect = 0
                         progress_at = time.monotonic()
                         self.log(f"快速战斗已结算{started}次挑战")
                     else:
-                        changed = False
-                        b_wins, b_tickets, b_score = quick_before or (0, None, None)
-                        for probe in range(3):
-                            a_wins, a_tickets, a_score = self._opponent_snapshot()
-                            if (a_wins > b_wins
-                                    or (b_tickets is not None and a_tickets is not None and a_tickets < b_tickets)
-                                    or (b_score is not None and a_score is not None and a_score != b_score)):
-                                changed = True
-                                break
-                            if probe < 2:
-                                self.pause(.4)
-                                self.capture()
-                                if (self.find(r"请点击屏幕", (950, 490, 320, 100))
-                                        or self.find(r"取消", (380, 450, 260, 100))):
-                                    changed = None
-                                    break
-                        if changed is None:
-                            # A late cost dialog or result screen appeared; handle it next iteration.
-                            continue
-                        if changed:
-                            started += 1
-                            quick_no_effect = 0
-                            progress_at = time.monotonic()
-                            self.log(f"快速战斗已结算{started}次挑战")
-                        else:
-                            quick_no_effect += 1
-                            if quick_no_effect >= 3:
-                                raise RuntimeError("快速战斗点击后页面未变化，停止继续挑战")
+                        quick_no_effect += 1
+                        if quick_no_effect >= 3:
+                            raise RuntimeError("快速战斗点击后页面未变化，停止继续挑战")
                 pending_battle = False
                 entered = False
                 entered_at = None
@@ -915,6 +907,7 @@ class ArenaDaily(ScreenAction):
                 free_submitted_at = None
                 free_confirm_retries = 0
                 quick_active = False
+                quick_clicked_at = None
                 quick_before = None
                 if started >= limit:
                     self.log(f"达到本轮最多{limit}次，正常结束")
@@ -928,14 +921,16 @@ class ArenaDaily(ScreenAction):
                     if quick_btn is not None:
                         quick_before = self._opponent_snapshot()
                         quick_active = True
-                        progress_at = time.monotonic()
-                        self.click_row(quick_btn, 1.0)
+                        quick_clicked_at = time.monotonic()
+                        progress_at = quick_clicked_at
+                        self.click_row(quick_btn, .8)
                     else:
                         self.click_row(challenge)
                 elif self.find(r"赛季.*结束|无法挑战|暂无对手", (300, 170, 930, 450)):
                     self.log("当前没有可挑战对手，正常结束")
                     return True
-                elif len(self.ocr(r"^WIN$", (1120, 140, 160, 550))) >= 3:
+                elif (len(self.ocr(r"^WIN$", (1120, 140, 160, 550)))
+                      + len(self.ocr(r"^LOSE$", (1120, 140, 160, 550)))) >= 3:
                     refresh = self.find(r"刷新列表", (1050, 80, 225, 50))
                     if refresh and refresh_at is None and time.monotonic() >= refresh_after:
                         refresh_at = time.monotonic()

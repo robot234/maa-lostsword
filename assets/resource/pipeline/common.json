@@ -241,6 +241,22 @@
         "next": [],
         "on_error": ["LocalTaskFailed"]
     },
+    "LocalStonehenge_Exit": {
+        "desc": "从巨石阵菜单点击退场回到大厅",
+        "recognition": {"type": "OCR", "param": {"expected": ["^退场$"], "roi": [925, 650, 80, 45]}},
+        "action": {"type": "Custom", "param": {"custom_action": "CenterClick"}},
+        "post_delay": 2000,
+        "next": [],
+        "on_error": ["LocalTaskFailed"]
+    },
+    "LocalStonehenge_OpenMenu": {
+        "desc": "滞留在巨石阵战斗画面时打开右上菜单以便退场",
+        "recognition": {"type": "OCR", "param": {"expected": ["巨石阵第\\d+层"], "roi": [1050, 75, 220, 55]}},
+        "action": {"type": "Click", "param": {"target": [1235, 36, 1, 1]}},
+        "post_delay": 1000,
+        "next": [],
+        "on_error": ["LocalTaskFailed"]
+    },
     "ReturnMain": {
         "timeout": 90000,
         "action": {"type": "Custom", "param": {"custom_action": "LocalVillageReturnLobby"}},
@@ -260,6 +276,8 @@
             "[JumpBack]全局-关闭宝藏探索弹框",
             "[JumpBack]LocalVillageGoLobby",
             "[JumpBack]LocalVillageOpenMenu",
+            "[JumpBack]LocalStonehenge_Exit",
+            "[JumpBack]LocalStonehenge_OpenMenu",
             "[JumpBack]全局-关闭菜单",
             "HomeFlagCloseReturnMain"
         ],

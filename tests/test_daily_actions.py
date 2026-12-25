@@ -180,6 +180,8 @@ class DailyTests(unittest.TestCase):
         import re
         model = ArenaModel(limit=15, tickets=2, free=3)
         model.score = 111000
+        clock = [0.0]
+        model.pause = lambda seconds=.4: clock.__setitem__(0, clock[0] + seconds)
         model.policy = lambda name: {'quick_battle': True} if name == 'Local_ArenaQuickPolicy' else {'attempts': model.limit}
         normal_ocr = model.ocr
         def ocr(pattern, roi=(0, 0, 1280, 720), **kwargs):
@@ -211,12 +213,47 @@ class DailyTests(unittest.TestCase):
             elif item.tag == 'cancel':
                 model.state = 'opponents'
         model.ocr, model.find, model.click_row = ocr, find, click_row
-        self.assertTrue(model.execute())
+        with patch('agent.daily_actions.time.monotonic', lambda: clock[0]):
+            self.assertTrue(model.execute())
         self.assertEqual(model.events.count('quick'), 6)
         self.assertEqual(model.events.count('confirm'), 3)
         self.assertEqual(model.events[-1], 'cancel')
         self.assertNotIn('challenge', model.events)
         self.assertNotIn('enter', model.events)
+
+    def test_arena_quick_battle_waits_for_delayed_result_modal_without_double_counting(self):
+        import re
+        model = ArenaModel(limit=2, tickets=2, free=0)
+        clock = [0.0]
+        pending_at = [None]
+        model.pause = lambda seconds=.4: clock.__setitem__(0, clock[0] + seconds)
+        model.policy = lambda name: {'quick_battle': True} if name == 'Local_ArenaQuickPolicy' else {'attempts': model.limit}
+        normal_ocr = model.ocr
+        def capture():
+            if pending_at[0] is not None and clock[0] - pending_at[0] >= 1.5:
+                model.state = 'result'
+                pending_at[0] = None
+        def ocr(pattern, roi=(0, 0, 1280, 720), **kwargs):
+            if roi == (980, 12, 70, 26):
+                return [row(str(model.tickets))]
+            return normal_ocr(pattern, roi, **kwargs)
+        def find(pattern, roi=None):
+            visible = {
+                'opponents': [('对战对手', 'label'), ('快速战斗', 'quick'), ('挑战', 'challenge')],
+                'result': [('胜利。请点击屏幕。', 'result')],
+            }[model.state]
+            return next((row(text, tag=tag) for text, tag in visible if re.search(pattern, text)), None)
+        def click_row(item, delay=.5):
+            model.events.append(item.tag)
+            if item.tag == 'quick':
+                model.tickets -= 1  # Ticket drops before the result modal opens
+                pending_at[0] = clock[0]
+                model.state = 'opponents'
+        model.capture, model.ocr, model.find, model.click_row = capture, ocr, find, click_row
+        with patch('agent.daily_actions.time.monotonic', lambda: clock[0]):
+            self.assertTrue(model.execute())
+        self.assertEqual(model.events.count('quick'), 2)
+        self.assertEqual(model.results, 2)
 
     def test_arena_quick_battle_falls_back_to_challenge_when_quick_button_missing(self):
         model = ArenaModel(limit=1, tickets=1, free=0)
@@ -286,7 +323,7 @@ class DailyTests(unittest.TestCase):
                     row('刷新列表', tag='refresh') if re.search(pattern, '刷新列表') else None)
             return normal_find(pattern, roi)
         def ocr(pattern, *args, **kwargs):
-            return [row('WIN')] * 3 if model.state == 'all-won' and pattern == '^WIN$' else normal_ocr(pattern, *args, **kwargs)
+            return [row('WIN')] * 3 if model.state == 'all-won' and 'WIN' in pattern else normal_ocr(pattern, *args, **kwargs)
         def click(item, delay=.5):
             if item.tag == 'refresh':
                 model.events.append('refresh')
